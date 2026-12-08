@@ -6,9 +6,10 @@ export interface JsonSchemaFragment {
   description?: string;
   enum?: string[];
   items?: JsonSchemaFragment;
+  anyOf?: JsonSchemaFragment[];
   properties?: Record<string, JsonSchemaFragment>;
   required?: string[];
-  additionalProperties?: boolean;
+  additionalProperties?: boolean | JsonSchemaFragment;
   minimum?: number;
   maximum?: number;
   minItems?: number;
@@ -85,13 +86,23 @@ function schemaToZod(schema: JsonSchemaFragment, fieldName?: string): ZodTypeAny
           if (!required.has(k)) zt = zt.optional();
           inner[k] = zt;
         }
-        base = schema.additionalProperties === true ? z.object(inner).passthrough() : z.object(inner).strict();
+        if (typeof schema.additionalProperties === 'object') {
+          base = z.object(inner).catchall(schemaToZod(schema.additionalProperties));
+        } else {
+          base = schema.additionalProperties === true ? z.object(inner).passthrough() : z.object(inner).strict();
+        }
       } else {
-        base = z.record(z.string(), z.unknown());
+        base = z.record(z.string(), typeof schema.additionalProperties === 'object'
+          ? schemaToZod(schema.additionalProperties)
+          : z.unknown());
       }
       break;
-    default:
-      base = z.unknown();
+    default: {
+      const alternatives = schema.anyOf?.map(alternative => schemaToZod(alternative, fieldName)) ?? [];
+      base = alternatives.length > 1
+        ? z.union([alternatives[0], alternatives[1], ...alternatives.slice(2)])
+        : alternatives[0] ?? z.unknown();
+    }
   }
   if (schema.nullable) base = base.nullable();
   if (schema.nullable && schema['x-empty-as-null']) {

@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { schemaToZodShape } from '../src/rundit/json-schema-to-zod.js';
 
 describe('schemaToZodShape', () => {
+  it('preserves numeric maps such as closing amounts per commitment', () => {
+    const { amounts } = schemaToZodShape({ type: 'object', properties: {
+      amounts: { type: 'object', additionalProperties: { type: 'number' } },
+    } });
+    expect(amounts.parse({ commitment: 1200 })).toEqual({ commitment: 1200 });
+    expect(amounts.safeParse({ commitment: '1200' }).success).toBe(false);
+  });
+
   it('uses schema titles for labels without domain-specific field-name rules', () => {
     const shape = schemaToZodShape({ type: 'object', properties: {
       arbitraryField: { type: 'string', format: 'uri', title: 'Documentation link' },

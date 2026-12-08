@@ -145,6 +145,80 @@ tools from @rundit-sdk/client vX.Y.Z`; see the
 [`@rundit-sdk/client` README](https://www.npmjs.com/package/@rundit-sdk/client)
 for each tool's inputs and outputs.
 
+### Fund administration onboarding
+
+Use `fund-admin:read` to inspect onboarding and add `fund-admin:write` to import or
+correct records. Grant `fund-admin:complete` to credentials that can complete or
+reopen onboarding. The fund must exist and have an active Fund Administration grant.
+
+1. Choose a fund with `fund_admin_list_funds`. Read `fund_admin_get_onboarding` for
+   its saved name, descriptive details, profile and terms history, even before Fund Admin is
+   enabled. Pass a proposed `cutoverDate` to see which version needs correction.
+   Pass `fundInfo` to `fund_admin_save_setup` to fill the gaps. A terms change takes
+   `mode: "new"` or `mode: "edit"` with a `versionId`, plus `effectiveDate`, `changeReason`
+   and a `terms` object of settings. Preview the same `fundInfo` through
+   `fund_admin_preview_changes` to see calculation impacts and blockers.
+   Enable with `initialize.onboarding` and the chosen path. Both paths need currency,
+   business ID, financial year end and terms. For `existing_fund`, a terms version must
+   cover the historical cutover date. Existing versions are retained. The receipt for a
+   Fund info terms change includes the version ID and can be retrieved or replayed by key.
+2. Search `fund_admin_read_records` with `kind: "lpDirectory"` before creating an LP.
+   For an exact organization lookup, supply the case-sensitive `businessId` and the
+   country. This finds untyped organizations too. A duplicate in the same country returns
+   the existing `investorId` in the row error’s `details.cause`.
+   Use `fund_admin_save_lps` for shared profiles, contacts and payee accounts.
+   Use `fund_admin_save_admissions` for fund membership, commitments and closings.
+   Each admission accepts an existing investor ID or a new profile with dated
+   commitments. The receipt supplies the investor and commitment IDs. If the investor is
+   already a member, the admission returns 409 with the canonical investor ID and
+   `existingCommitmentIds`. Check those commitments before using `commitments` to add
+   an intentional additional subscription.
+3. For an existing fund, use `fund_admin_preview_changes` to preview closings, fee
+   schedules and transfers. Post transfers before dependent fees and calls in separate
+   batches. `fund_admin_save_fees` imports fees, catch-ups and equalizations.
+   `fund_admin_import_historical_transactions` records historical calls, distributions and transfers.
+   The effective and sent or posted dates must fall on or before cutover. Post a
+   transfer using the calculation fingerprint from its draft receipt.
+4. Reconcile balances at cutover using `capitalBalances` and `lpPositions` in
+   `fund_admin_read_records`. For one LP’s aggregate across original and transferred
+   commitments, pass `asOf` and `investorId` and read `totals`. Examine readiness
+   warnings, consistency issues and period fingerprints with `fund_admin_get_onboarding`.
+   Use `fund_admin_review_onboarding` to approve periods chronologically and attest to
+   the applicable steps. Reviewing a period clears reconciliation and later approvals.
+   Approving the final period attests fees and historical calls. Attest reconciliation
+   last, since reviewing another step clears it. Resolve blockers, then call `fund_admin_transition_onboarding`
+   with `action: "complete"` and an explicit `{key, reason}` for each accepted conflict.
+
+**Corrections.** Preview an edit with `editImpact` or a removal with `removal` in
+`fund_admin_preview_changes`. A removal preview requires `fund-admin:write` and fund
+management permission. To correct a wrong admission, use `fund_admin_remove_records`
+with `kind: "membership"`, the investor ID and a reason. Set `cascade: true` to remove
+eligible dependent records, then admit the correct LP. The shared profile stays in
+the directory. Shared contacts and payee accounts can be removed with `contactRemovals` and
+`payeeAccountRemovals` in `fund_admin_save_lps`. During onboarding,
+`fund_admin_remove_records` can also undo an imported call, distribution or transfer, or
+remove a terms version or fund bank account when dependencies permit. Its preview
+identifies the target, affected recalculations and approvals. Correct historical calls or
+distributions by sending the full corrected
+draft with its original row ID. Omitted distribution inclusion retains the saved
+selection and omitted adjustments clear prior adjustments. To refresh a posted
+transfer, pass its ID, a `reopenReason` and a corrected draft with retained line IDs.
+Post it with the new fingerprint, then reapprove any periods whose approvals expired.
+
+**Recovery.** Each fund receipt includes `invalidatedPeriodIds` at the top level. An empty
+array means all previous approvals survived. Every write takes an `idempotencyKey`. An
+identical retry or a lookup by key recovers the original receipt for 30 days after
+the write succeeds. Replaying a request keeps its original expiry. If the request
+body is lost, read `kind: "imports"` using the original user, scope and key.
+Include `fundId` for fund writes and omit it for directory writes. While the receipt
+exists, reusing the key with a different body returns a conflict. Once nightly
+cleanup purges the receipt, the same key can execute the write again. If resuming
+after 30 days, read the current fund or LP directory records and retry only changes
+that are still missing.
+
+A failed batch rolls back together. Use `ref` to match receipts to source rows and
+a subsequent batch when a row needs a generated ID.
+
 ## Troubleshooting
 
 - **401 from a tool call** — wrong API key, or the key/`RUNDIT_BASE_URL` mix prod
