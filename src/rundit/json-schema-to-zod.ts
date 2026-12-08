@@ -39,6 +39,9 @@ export function schemaToZodShape(schema: JsonSchemaFragment): ZodRawShape {
 function schemaToZod(schema: JsonSchemaFragment, fieldName?: string): ZodTypeAny {
   let base: ZodTypeAny;
   switch (schema.type) {
+    case 'null':
+      base = z.null();
+      break;
     case 'string':
       const isUrl = schema.format === 'uri' || schema.format === 'url';
       const label = schema.title ?? (fieldName ? fieldName[0].toUpperCase() + fieldName.slice(1) : 'Value');
@@ -91,18 +94,20 @@ function schemaToZod(schema: JsonSchemaFragment, fieldName?: string): ZodTypeAny
         } else {
           base = schema.additionalProperties === true ? z.object(inner).passthrough() : z.object(inner).strict();
         }
+      } else if (schema.additionalProperties === false) {
+        base = z.strictObject({});
       } else {
         base = z.record(z.string(), typeof schema.additionalProperties === 'object'
           ? schemaToZod(schema.additionalProperties)
           : z.unknown());
       }
       break;
-    default: {
-      const alternatives = schema.anyOf?.map(alternative => schemaToZod(alternative, fieldName)) ?? [];
-      base = alternatives.length > 1
-        ? z.union([alternatives[0], alternatives[1], ...alternatives.slice(2)])
-        : alternatives[0] ?? z.unknown();
-    }
+    default:
+      base = z.unknown();
+  }
+  if (schema.anyOf?.length) {
+    const alternatives = z.union(schema.anyOf.map(alternative => schemaToZod(alternative, fieldName)));
+    base = schema.type ? z.intersection(base, alternatives) : alternatives;
   }
   if (schema.nullable) base = base.nullable();
   if (schema.nullable && schema['x-empty-as-null']) {
