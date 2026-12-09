@@ -44,7 +44,9 @@ function expand(schema, composed = false) {
     expanded.properties = Object.fromEntries(
       Object.entries(schema.properties).map(([name, value]) => [name, expand(value, sharedFields)]),
     );
-    if (!sharedFields) expanded.additionalProperties ??= false;
+    if (!sharedFields && schema.type === 'object') {
+      expanded.additionalProperties ??= false;
+    }
   }
   if (typeof schema.additionalProperties === 'object') {
     expanded.additionalProperties = expand(schema.additionalProperties, sharedFields);
