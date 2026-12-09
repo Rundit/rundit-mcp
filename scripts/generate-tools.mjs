@@ -29,24 +29,25 @@ function resolveRef(ref) {
   return node;
 }
 
-function expand(schema) {
+function expand(schema, composed = false) {
   if (!schema || typeof schema !== 'object') return schema;
-  if (schema.$ref) return expand(resolveRef(schema.$ref));
+  if (schema.$ref) return expand(resolveRef(schema.$ref), composed);
+  const sharedFields = composed || Boolean(schema.anyOf);
   if (schema.allOf?.length === 1) {
     const { allOf, ...rest } = schema;
-    return expand({ ...expand(allOf[0]), ...rest });
+    return expand({ ...expand(allOf[0], sharedFields), ...rest }, sharedFields);
   }
   const expanded = { ...schema };
-  if (schema.items) expanded.items = expand(schema.items);
-  if (schema.anyOf) expanded.anyOf = schema.anyOf.map(expand);
+  if (schema.items) expanded.items = expand(schema.items, sharedFields);
+  if (schema.anyOf) expanded.anyOf = schema.anyOf.map(branch => expand(branch, true));
   if (schema.properties) {
     expanded.properties = Object.fromEntries(
-      Object.entries(schema.properties).map(([name, value]) => [name, expand(value)]),
+      Object.entries(schema.properties).map(([name, value]) => [name, expand(value, sharedFields)]),
     );
-    expanded.additionalProperties ??= false;
+    if (!sharedFields) expanded.additionalProperties ??= false;
   }
   if (typeof schema.additionalProperties === 'object') {
-    expanded.additionalProperties = expand(schema.additionalProperties);
+    expanded.additionalProperties = expand(schema.additionalProperties, sharedFields);
   }
   return expanded;
 }
