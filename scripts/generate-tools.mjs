@@ -29,22 +29,29 @@ function resolveRef(ref) {
   return node;
 }
 
-function expand(schema) {
+function expand(schema, composed = false) {
   if (!schema || typeof schema !== 'object') return schema;
-  if (schema.$ref) return expand(resolveRef(schema.$ref));
+  if (schema.$ref) return expand(resolveRef(schema.$ref), composed);
+  const sharedFields = composed || Boolean(schema.anyOf);
   if (schema.allOf?.length === 1) {
     const { allOf, ...rest } = schema;
-    return expand({ ...expand(allOf[0]), ...rest });
+    return expand({ ...expand(allOf[0], sharedFields), ...rest }, sharedFields);
   }
-  if (schema.type === 'array' && schema.items) {
-    return { ...schema, items: expand(schema.items) };
+  const expanded = { ...schema };
+  if (schema.items) expanded.items = expand(schema.items, sharedFields);
+  if (schema.anyOf) expanded.anyOf = schema.anyOf.map(branch => expand(branch, true));
+  if (schema.properties) {
+    expanded.properties = Object.fromEntries(
+      Object.entries(schema.properties).map(([name, value]) => [name, expand(value, sharedFields)]),
+    );
+    if (!sharedFields && schema.type === 'object') {
+      expanded.additionalProperties ??= false;
+    }
   }
-  if (schema.type === 'object' && schema.properties) {
-    const props = {};
-    for (const [k, v] of Object.entries(schema.properties)) props[k] = expand(v);
-    return { ...schema, properties: props, additionalProperties: schema.additionalProperties ?? false };
+  if (typeof schema.additionalProperties === 'object') {
+    expanded.additionalProperties = expand(schema.additionalProperties, sharedFields);
   }
-  return schema;
+  return expanded;
 }
 
 const snake = (s) =>
@@ -75,8 +82,8 @@ for (const [path, methods] of Object.entries(openapi.paths)) {
       if (isRequired) required.push(name);
     };
 
-    for (const p of pathParams) addProp(p.name, p.schema, true, p.description);
-    for (const p of queryParams) addProp(p.name, p.schema, !!p.required, p.description);
+    for (const p of pathParams) addProp(p.name, expand(p.schema), true, p.description);
+    for (const p of queryParams) addProp(p.name, expand(p.schema), !!p.required, p.description);
     if (body && body.type === 'object' && body.properties) {
       const bodyRequired = new Set(body.required ?? []);
       for (const [name, schema] of Object.entries(body.properties)) {
