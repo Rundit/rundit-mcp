@@ -1,3 +1,4 @@
+import { compactInputSchema } from './compact-input-schema.js';
 import { STATUS_CODES } from 'node:http';
 import { Injectable } from '@nestjs/common';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -6,6 +7,8 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
   ErrorCode,
+  ToolSchema,
+  type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z, ZodError } from 'zod';
@@ -18,6 +21,7 @@ import {
 
 type PreparedTool = {
   spec: ToolSpec;
+  definition: Tool;
   inputSchema: ReturnType<typeof prepareSchema>;
 };
 
@@ -32,12 +36,19 @@ class RunditMcpServer extends McpServer {
 
 @Injectable()
 export class RunditToolsService {
-  // JSON-schema → zod conversion runs once at boot; per-request servers
-  // (http mode) only re-register the precomputed shapes.
-  private readonly tools: PreparedTool[] = TOOLS.map((spec) => ({
-    spec,
-    inputSchema: prepareSchema(spec.inputSchema as JsonSchemaFragment),
-  }));
+  // Prepare the advertised schema and its argument parser together, once per tool.
+  private readonly tools: PreparedTool[] = TOOLS.map(spec => {
+    const inputSchema = prepareSchema(spec.inputSchema as JsonSchemaFragment);
+    const schema = z.toJSONSchema(inputSchema, { target: 'draft-7', io: 'input' });
+    const definition: Tool = {
+      name: spec.name,
+      description: spec.description,
+      annotations: spec.annotations,
+      execution: { taskSupport: 'forbidden' },
+      inputSchema: ToolSchema.shape.inputSchema.parse(compactInputSchema(schema)),
+    };
+    return { spec, inputSchema, definition };
+  });
 
   constructor() {
     process.stderr.write(
@@ -51,35 +62,23 @@ export class RunditToolsService {
    * one per request, bound to that request's API key.
    */
   createServer(client: RunditClient, scopes?: string[]): McpServer {
+    const permitted = this.tools.filter(
+      ({ spec }) =>
+        !scopes || spec.scopes.every((scope) => scopes.includes(scope)),
+    );
     const server = new RunditMcpServer(
       {
         name: 'rundit-mcp',
         version: '0.1.0',
       },
       {
-        capabilities: { tools: {} },
+        capabilities: { tools: permitted.length ? { listChanged: true } : {} },
         maxToolInputElements: MAX_INPUT_ELEMENTS,
       },
     );
-    const permitted = this.tools.filter(
-      ({ spec }) =>
-        !scopes || spec.scopes.every((scope) => scopes.includes(scope)),
-    );
-    for (const { spec, inputSchema } of permitted) {
-      server.registerTool(
-        spec.name,
-        {
-          description: spec.description,
-          inputSchema,
-          annotations: spec.annotations,
-        },
-        (args) => safeCall(() => spec.invoke(client, args)),
-      );
-    }
-    if (!permitted.length)
-      server.server.setRequestHandler(ListToolsRequestSchema, () => ({
-        tools: [],
-      }));
+    server.server.setRequestHandler(ListToolsRequestSchema, () => ({
+      tools: permitted.map(tool => tool.definition),
+    }));
     // The SDK's default tool handler turns schema errors into plain text before
     // callbacks run. Validate the raw arguments here so unknown keys cannot be
     // stripped and all tool failures use the same structured error envelope.

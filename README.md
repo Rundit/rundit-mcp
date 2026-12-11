@@ -148,7 +148,7 @@ for each tool's inputs and outputs.
 ### Fund administration onboarding
 
 Use `fund-admin:read` to inspect onboarding and add `fund-admin:write` to import or
-correct records. Grant `fund-admin:complete` to credentials that can complete or
+correct records, approve periods and attest steps as the key owner. Grant `fund-admin:complete` to credentials that can complete or
 reopen onboarding. The fund must exist and have an active Fund Administration grant.
 
 1. Choose a fund with `fund_admin_list_funds`. Read `fund_admin_get_onboarding` for
@@ -158,7 +158,7 @@ reopen onboarding. The fund must exist and have an active Fund Administration gr
    `mode: "new"` or `mode: "edit"` with a `versionId`, plus `effectiveDate`, `changeReason`
    and a `terms` object of settings. Preview the same `fundInfo` through
    `fund_admin_preview_changes` to see calculation impacts and blockers.
-   Enable with `initialize.onboarding` and the chosen path. Both paths need currency,
+   Enable with `initialize.onboarding` and the chosen path. Passing other fields in `initialize` also requires company-group edit permission. Both paths need currency,
    business ID, financial year end and terms. For `existing_fund`, a terms version must
    cover the historical cutover date. Existing versions are retained. The receipt for a
    Fund info terms change includes the version ID and can be retrieved or replayed by key.
@@ -180,8 +180,7 @@ reopen onboarding. The fund must exist and have an active Fund Administration gr
    The effective and sent or posted dates must fall on or before cutover. Post a
    transfer using the calculation fingerprint from its draft receipt.
 4. Reconcile balances at cutover using `capitalBalances` and `lpPositions` in
-   `fund_admin_read_records`. For one LP’s aggregate across original and transferred
-   commitments, pass `asOf` and `investorId` and read `totals`. Examine readiness
+   `fund_admin_read_records`. Pass `asOf` to read all LPs, or add `investorId` for one LP’s aggregate across original and transferred commitments. Read `totals` for the combined amounts. Examine readiness
    warnings, consistency issues and period fingerprints with `fund_admin_get_onboarding`.
    Use `fund_admin_review_onboarding` to approve periods chronologically and attest to
    the applicable steps. Reviewing a period clears reconciliation and later approvals.
