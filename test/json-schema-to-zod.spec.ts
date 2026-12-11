@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { schemaToZodShape } from '../src/rundit/json-schema-to-zod.js';
+import { Validator, type Schema } from '@cfworker/json-schema';
+import { z } from 'zod';
+import { schemaToZodShape, type JsonSchemaFragment } from '../src/rundit/json-schema-to-zod.js';
 
 describe('schemaToZodShape', () => {
   it('preserves numeric maps such as closing amounts per commitment', () => {
@@ -127,5 +129,83 @@ describe('schemaToZodShape', () => {
     expect(shape.value.safeParse(null).success).toBe(true);
     expect(shape.value.safeParse(42).success).toBe(true);
     expect(shape.value.safeParse(undefined).success).toBe(false);
+  });
+});
+
+describe('composed tool input schemas', () => {
+  function field(fragment: JsonSchemaFragment) {
+    return schemaToZodShape({ type: 'object', properties: { value: fragment }, required: ['value'] }).value;
+  }
+
+  function checkWireAndRuntime(fragment: JsonSchemaFragment, valid: unknown[], invalid: unknown[]) {
+    const parser = field(fragment);
+    const wire = new Validator(z.toJSONSchema(parser, { target: 'draft-7', io: 'input' }) as Schema);
+    for (const [expected, values] of [[true, valid], [false, invalid]] as const) {
+      for (const value of values) {
+        expect(parser.safeParse(value).success).toBe(expected);
+        expect(wire.validate(value).valid).toBe(expected);
+      }
+    }
+    return parser;
+  }
+
+  it('uses the normalized email for both the branch and sibling constraints in either order', () => {
+    const short = { type: 'string', maxLength: 7 };
+    const email = { type: 'string', format: 'email' };
+    for (const [outer, inner] of [[short, email], [email, short]]) {
+      const parser = checkWireAndRuntime({ ...outer, anyOf: [inner] }, ['a@b.com'], ['aa@b.com', 'abc']);
+      expect(parser.parse(' a@b.com ')).toBe('a@b.com');
+    }
+    const fallback = field({ anyOf: [email, { type: 'string' }] });
+    expect(fallback.parse(' plain text ')).toBe(' plain text ');
+  });
+
+  it('combines transformations on shared object fields before either side checks their lengths', () => {
+    const email = { type: 'string', format: 'email' };
+    const short = { type: 'string', maxLength: 7 };
+    const parser = field({
+      properties: { from: { anyOf: [email] }, to: short },
+      anyOf: [{ properties: { from: short, to: email } }],
+    });
+    expect(parser.parse({ from: ' a@b.com ', to: ' b@a.com ' })).toEqual({ from: 'a@b.com', to: 'b@a.com' });
+    expect(parser.safeParse({ from: ' aa@b.com ', to: ' b@a.com ' }).success).toBe(false);
+  });
+
+  it('parses nested keywords without a type and preserves other JSON types and open properties', () => {
+    const email = { type: 'string', nullable: true, 'x-empty-as-null': true, format: 'email' };
+    const fragment = { properties: { contact: { properties: { email } } }, additionalProperties: { items: email } };
+    const parser = checkWireAndRuntime(fragment,
+      [false, 0, null, [], { contact: { email: null, extra: 0 }, others: ['a@b.com', null] }],
+      [{ contact: { email: 'bad' } }, { others: [false] }]);
+    const input = { contact: { email: ' ', extra: 0 }, others: [' a@b.com ', '  '], flag: false };
+    expect(parser.parse(input)).toEqual({ contact: { email: null, extra: 0 }, others: ['a@b.com', null], flag: false });
+    expect(input.contact.email).toBe(' ');
+    const map = field({ additionalProperties: email });
+    expect(map.parse({ a: ' ', b: ' a@b.com ' })).toEqual({ a: null, b: 'a@b.com' });
+  });
+
+  it('keeps shared required fields and respects explicitly closed objects on either side of anyOf', () => {
+    const id = { type: 'string' };
+    const outer = { type: 'object', properties: { id }, required: ['id'] };
+    const branch = { properties: { total: { type: 'number' } }, required: ['total'] };
+    const row = { id: 'a', total: 0, extra: false };
+    const open = checkWireAndRuntime({ ...outer, anyOf: [branch] }, [row], [{ id: 'a' }, { total: 0 }, { ...row, total: '0' }]);
+    expect(open.parse(row)).toEqual(row);
+    for (const closed of [
+      { ...outer, additionalProperties: false, anyOf: [branch] },
+      { ...outer, anyOf: [{ ...branch, additionalProperties: false }] },
+    ]) {
+      checkWireAndRuntime(closed, [], [row, { id: 'a', total: 0 }]);
+    }
+    checkWireAndRuntime({ ...outer, anyOf: [{ type: 'object', required: ['id'] }] }, [{ id: 'a' }], [{}]);
+  });
+
+  it('preserves typed maps, nullable alternatives and type-conditional constraints', () => {
+    const map = { type: 'object', additionalProperties: { anyOf: [{ type: 'integer', minimum: 0 }, { type: 'null' }] } };
+    checkWireAndRuntime(map, [{ amount: 0, other: null }, {}], [{ amount: -1 }, { amount: false }, null]);
+    checkWireAndRuntime({ anyOf: [{ type: 'number', nullable: true }, { type: 'string', enum: ['open'] }] },
+      [0, null, 'open'], [false, 'closed']);
+    checkWireAndRuntime({ minimum: 2, required: ['id'], additionalProperties: false, properties: { id: { type: 'string' } } },
+      [null, true, 'x', [], 2, { id: 'a' }], [1, {}, { id: 1 }, { id: 'a', extra: 1 }]);
   });
 });
